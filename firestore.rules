@@ -1,0 +1,106 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: leads
+    // Document ID: auto-generated
+    // Fields:
+    //   - email: string (required, email format) - The email address of the lead.
+    //   - createdAt: timestamp (required) - The timestamp when the lead was captured.
+    //   - source: string (optional) - The source of the lead.
+    //
+    // Collection: contactMessages
+    // Document ID: auto-generated
+    // Fields:
+    //   - firstName: string (required) - The first name of the sender.
+    //   - lastName: string (required) - The last name of the sender.
+    //   - email: string (required, email format) - The email address of the sender.
+    //   - message: string (required) - The message content.
+    //   - createdAt: timestamp (required) - The timestamp when the message was sent.
+    //
+    // Collection: users
+    // Document ID: userId
+    // Fields:
+    //   - role: string (required) - The role of the user (e.g., 'admin', 'user').
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "kouleekd99@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidLead(data) {
+      return hasRequiredFields(['email', 'createdAt']) &&
+             hasOnlyAllowedFields(['email', 'createdAt', 'source']) &&
+             isValidEmail(data.email) &&
+             data.createdAt is timestamp &&
+             (!('source' in data) || (data.source is string && data.source.size() < 100));
+    }
+
+    function isValidContactMessage(data) {
+      return hasRequiredFields(['firstName', 'lastName', 'email', 'message', 'createdAt']) &&
+             hasOnlyAllowedFields(['firstName', 'lastName', 'email', 'message', 'createdAt']) &&
+             data.firstName is string && data.firstName.size() > 0 && data.firstName.size() < 100 &&
+             data.lastName is string && data.lastName.size() > 0 && data.lastName.size() < 100 &&
+             isValidEmail(data.email) &&
+             data.message is string && data.message.size() > 0 && data.message.size() < 2000 &&
+             data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /leads/{leadId} {
+      allow create: if isValidLead(request.resource.data);
+      allow read: if isAdmin();
+      allow update, delete: if isAdmin();
+    }
+
+    match /contactMessages/{messageId} {
+      allow create: if isValidContactMessage(request.resource.data);
+      allow read: if isAdmin();
+      allow update, delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}
